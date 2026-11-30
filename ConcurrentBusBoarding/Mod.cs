@@ -67,6 +67,7 @@ namespace ConcurrentBusBoarding
             Settings = new ConcurrentBusBoardingSettings(this);
             Settings.RegisterInOptionsUI();
             GameManager.instance.localizationManager.AddSource("en-US", new SettingsLocale(Settings));
+            GameManager.instance.localizationManager.AddSource("zh-HANS", new SettingsLocaleZH(Settings));
             AssetDatabase.global.LoadSettings("ConcurrentBusBoarding", Settings,
                 new ConcurrentBusBoardingSettings(this));
             // A settings file written before this option existed deserializes it as 0. Zero is not a
