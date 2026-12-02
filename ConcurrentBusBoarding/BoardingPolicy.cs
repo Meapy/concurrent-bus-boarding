@@ -61,22 +61,23 @@ namespace ConcurrentBusBoarding
         // stop the arrival stream never stops on its own, so without a cap the bus keeps accepting
         // boarders, always has someone mid-transition, and can never satisfy the readiness gate.
         internal const uint BoardingWindowFrames = 128u;
-        // Native StartBoarding can push m_DepartureFrame up to 4096 frames out. A managed session
-        // must not inherit that: it holds the bus for minutes where a vanilla dwell is seconds, and
-        // inflated dwell raises the line's measured waiting time, which is what the pathfinder uses
-        // to decide whether a cim takes the bus at all.
+        // A managed session does not inherit the native departure frame. As of game 1.7.0 native
+        // TransportBoardingJob.BeginBoarding schedules a route bus at the line's stop duration divided
+        // by the stop's loading factor, plus an unbunching hold on lines with more than one vehicle,
+        // so a native schedule can still run to the line's vehicle interval. Inflated dwell raises
+        // the line's measured waiting time, which is what the pathfinder uses to decide whether a cim
+        // takes the bus at all. (Only evacuation and prisoner transport get the fixed 4096 frames.)
         internal const uint ManagedDepartureFrames = 64u;
 
-        // Time a bus is held beyond a normal dwell is time the game measures as line travel time,
-        // because VehicleTiming.m_AverageTravelTime is derived from the gap between departures. That
-        // average is then a floor on every segment's duration, so a held bus permanently inflates
-        // the line's duration and the pathfinder prices the line out. The mod repays the excess.
-        internal static float HeldTimeToRepay(uint frame, uint admittedFrame, uint nominalDwell)
+        // Frames a released bus left behind its scheduled departure. TransportBoardingJob.BeginBoarding
+        // at the bus's NEXT stop records that segment's travel time as
+        // (arrival - PublicTransport.m_DepartureFrame) / 60, so an overrun is counted as travel time.
+        // A departure frame of 0 is the game's "no sample" value and is never an overrun.
+        internal static uint DepartureOverrun(uint frame, uint departureFrame)
         {
-            if (admittedFrame == 0u || frame <= admittedFrame)
-                return 0f;
-            uint held = frame - admittedFrame;
-            return held > nominalDwell ? held - nominalDwell : 0f;
+            if (departureFrame == 0u || frame <= departureFrame)
+                return 0u;
+            return frame - departureFrame;
         }
 
         internal static uint ClampManagedDeparture(uint frame, uint departureFrame)

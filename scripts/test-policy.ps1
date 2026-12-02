@@ -43,11 +43,16 @@ if ($boardingSystems -notmatch 'BoardingPolicy\.ClampManagedDeparture\(') {
     throw 'A managed session must not inherit the native far-future departure frame.'
 }
 # Held time is measured by the game as line travel time and prices the line out of residents'
-# route choices, so every session must give it back.
-if ($boardingSystems -notmatch 'RepayHeldTime\(' -or
-    $boardingSystems -notmatch 'VehicleTiming' -or
-    $boardingSystems -notmatch 'HeldTimeToRepay\(') {
-    throw 'A managed session must repay the line time it consumed while holding a bus.'
+# route choices, so every session must give it back. The game records a segment's travel time from
+# the bus's m_DepartureFrame, in seconds, on the NEXT waypoint; subtracting frames from the current
+# waypoint's average (up to 1.7.2) cleared the wrong segment's history instead.
+if ($boardingSystems -notmatch 'GiveBackHeldTime\(' -or
+    $boardingSystems -notmatch 'BoardingPolicy\.DepartureOverrun\(' -or
+    $boardingSystems -notmatch 'transport\.m_DepartureFrame = frame;') {
+    throw 'A managed session must give back the line time it consumed while holding a bus.'
+}
+if ($boardingSystems -match 'm_AverageTravelTime =') {
+    throw 'Do not edit VehicleTiming from a session: restamp the departure frame and let the game measure.'
 }
 if ($repair -notmatch 'RefreshStopHistory' -or
     $repair -notmatch 'm_AverageTravelTime = 0f') {
@@ -234,7 +239,7 @@ if ($settings -notmatch 'CurrentSettingsVersion' -or
 if ($settings -notmatch 'public bool EnableConcurrentBoarding' -or
     $boardingSystems -notmatch 'Mod\.Settings != null && !Mod\.Settings\.EnableConcurrentBoarding\)\s*\r?\n\s*return;' -or
     $boardingSystems -notmatch 'm_Enabled = Mod\.Settings == null \|\| Mod\.Settings\.EnableConcurrentBoarding' -or
-    $boardingSystems -notmatch 'if \(!m_Enabled\)\s*\r?\n\s*\{\s*\r?\n\s*RepayHeldTime\(active\);\s*\r?\n\s*BoardingHelpers\.ForceReleaseConcurrentBoarding\(') {
+    $boardingSystems -notmatch 'if \(!m_Enabled\)\s*\r?\n\s*\{\s*\r?\n\s*BoardingHelpers\.ForceReleaseConcurrentBoarding\([^;]*;\s*\r?\n\s*GiveBackHeldTime\(bus\);') {
     throw 'Concurrent boarding must have a runtime kill switch that also releases active sessions.'
 }
 if ($boardingSystems -notmatch 'BoardingPolicy\.ShouldEngageConcurrentBoarding\(contenders\)' -or

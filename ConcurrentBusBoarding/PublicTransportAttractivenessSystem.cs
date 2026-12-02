@@ -179,7 +179,8 @@ namespace ConcurrentBusBoarding
 
         private void RefreshRoutes()
         {
-            // ponytail: refresh every active route edge only when the slider changes; filter by owner if this ever profiles poorly.
+            // Re-costs every active route edge, but only when a slider changes. Filter by owner if
+            // this ever profiles poorly.
             EntityManager.AddComponent<PathfindUpdated>(m_RouteElements);
         }
     }
