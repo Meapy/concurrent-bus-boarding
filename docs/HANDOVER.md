@@ -2,10 +2,32 @@
 
 ## Release candidate
 
-Version 1.7.2 is the current release candidate for Cities: Skylines II 1.6.0. Version 1.7.1 is public: that
-listing is the repository's 1.7.0 default-zone-length release, published 2026-09-08. Store version numbers
-have run one ahead of the repository since 1.6.3 (published as 1.7.0), because ModVersion was not raised
-when those releases went out. This release closes the gap: repository and store are both 1.7.2.
+Version 1.7.3 is the release for Cities: Skylines II 1.7.0f1 (the Park Adventures free update), declared as
+`GameVersion` `1.7.*` so later 1.7.x patches are not reported as incompatible. Repository and store version
+numbers match from 1.7.2 on. The store's suggested game version had been changed to `1.6.*` by hand after a
+subscriber reported that `1.6.0*` marked the mod incompatible with 1.6.2; `PublishConfiguration.xml` still said
+`1.6.0*`, so check the live listing before each release rather than trusting the file.
+
+> Version 1.7.3 was checked against game 1.7.0f1 with a full decompile of `Game.dll`. Nothing the mod depends on
+> changed: it builds with 0 warnings, the boarding lifecycle it relies on is the same, and every UI module path and
+> export the zone editor uses is present in `Content/Game/UI/index.js`, which ships as plain JavaScript and can be
+> searched directly. 1.7.0 adds a per-stop loading factor (`TransportStop.m_LoadingFactor`, which divides the line's
+> stop duration through `RouteUtils.GetStopDuration`), applies the unbunching hold only on lines with more than one
+> vehicle, and gives `TransportStopData` an access distance and a boarding time used by passenger pathfinding.
+> None of these replaces anything the mod does.
+>
+> The release fixes the line-time give-back. `VehicleTiming.m_AverageTravelTime` is in seconds and is written at
+> the stop a bus reaches next, measured from `PublicTransport.m_DepartureFrame`, which only `BeginBoarding`
+> writes. Up to 1.7.2 the mod subtracted the hold in frames from the current waypoint's average, so every
+> correction cleared the previous segment's history to zero ("last correction 120.3 -> 0" in the log) while the
+> next segment was still inflated. `BoardingHelpers.GiveBackHeldTime` now restamps the departure frame with the
+> release frame once the session has been released, so the game measures the true travel time on the right
+> segment. It skips a bus still boarding natively, because native `StopBoarding` gates its dwell on and times out
+> from that frame. `scripts/test-policy.ps1` fails if a session edits `m_AverageTravelTime` again.
+
+Version 1.7.2 was the release for Cities: Skylines II 1.6.0. Version 1.7.1 is the store number for the
+repository's 1.7.0 default-zone-length release, published 2026-09-08; store numbers ran one ahead of the
+repository from 1.6.3 (published as 1.7.0) until 1.7.2 closed the gap.
 
 > Version 1.7.2 takes the mod's simulation systems off the main thread. Boarding behaviour is unchanged;
 > only where the work runs changed. Every `EntityManager` data access inside `GameSimulation` is a sync
@@ -220,7 +242,10 @@ Release procedure completed on 2026-07-22. The publisher-specific `ForumLink` co
 
 ## Next work
 
-Re-run the gameplay calibration after each Cities: Skylines II update that changes `Game.dll`. Do not restore direct
+Re-run the gameplay calibration after each Cities: Skylines II update that changes `Game.dll`. 1.7.3 shipped without
+an in-game A/B run: confirm in a long session that bus ridership holds steady and that the "Line time given back"
+log line reports overruns of a few hundred frames rather than thousands. A subscriber has asked for an option to turn
+off the periodic diagnostic log lines. Do not restore direct
 `CarCurrentLane`, `CarNavigationLane`, transform, or rotation writes for front packing; the tested release deliberately
 uses native traffic spacing.
 

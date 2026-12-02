@@ -65,9 +65,6 @@ namespace ConcurrentBusBoarding
         internal byte UsesNativeBoarding;
         // Frame the session was admitted. Drives the unconditional dwell deadline.
         internal uint AdmittedFrame;
-        // The route waypoint this session is serving. VehicleTiming lives on the waypoint, and the
-        // held time has to be repaid there when the session ends.
-        internal Entity Waypoint;
         // Holds the passenger-facing stop slot for a whole 16-frame tick, in phase with the car AI.
         internal byte SelectedForPassengers;
         // This bus's own boarding progress. When the count stops changing across consecutive
@@ -401,7 +398,6 @@ namespace ConcurrentBusBoarding
                         Route = GetCurrentRoute(bus),
                         UsesNativeBoarding = 1,
                         AdmittedFrame = m_Frame,
-                        Waypoint = m_Lookups.m_Target[bus].m_Target,
                         LastPassengerCount = BoardingHelpers.GetPassengerCount(ref m_Lookups, bus)
                     });
                     activeBuses.Add(bus);
@@ -448,7 +444,6 @@ namespace ConcurrentBusBoarding
                         Stop = stop,
                         Route = GetCurrentRoute(bus),
                         AdmittedFrame = m_Frame,
-                        Waypoint = m_Lookups.m_Target[bus].m_Target,
                         LastPassengerCount = BoardingHelpers.GetPassengerCount(ref m_Lookups, bus)
                     });
                     CrashBreadcrumbs.Write($"boarding-begin active-added bus={CrashBreadcrumbs.Id(bus)} stop={CrashBreadcrumbs.Id(stop)}");
@@ -484,12 +479,12 @@ namespace ConcurrentBusBoarding
             }
 
             /// <summary>
-            /// Drops a session whose context is no longer valid, repaying the line time it held first.
+            /// Drops a session whose context is no longer valid, then gives back the line time it held.
             /// </summary>
             private void AbandonSession(Entity bus, ConcurrentBoardingActive active)
             {
-                BoardingHelpers.RepayHeldTime(ref m_Lookups, m_Frame, active, out _, out _);
                 BoardingHelpers.ReleaseConcurrentBoarding(ref m_Lookups, ref m_Active, bus, active);
+                BoardingHelpers.GiveBackHeldTime(ref m_Lookups, bus, m_Frame);
             }
 
             private void BeginBoarding(Entity bus)
@@ -526,7 +521,6 @@ namespace ConcurrentBusBoarding
                     AdmittedFrame = active.AdmittedFrame != 0u
                         ? active.AdmittedFrame
                         : m_Frame,
-                    Waypoint = active.Waypoint,
                     SelectedForPassengers = selected ? (byte)1 : (byte)0,
                     LastPassengerCount = active.LastPassengerCount,
                     IdleAttempts = active.IdleAttempts,
@@ -570,10 +564,9 @@ namespace ConcurrentBusBoarding
         private const int OldestSession = 18;
         private const int CounterCount = 19;
 
-        // Indices into m_Repayment.
+        // Indices into m_Repayment, in simulation frames.
         private const int RepaidFrames = 0;
-        private const int LastRepayBefore = 1;
-        private const int LastRepayAfter = 2;
+        private const int LastOverrun = 1;
 
         private EntityQuery m_Buses;
         private SimulationSystem m_SimulationSystem;
@@ -606,7 +599,7 @@ namespace ConcurrentBusBoarding
             m_Handoff = GetComponentLookup<ConcurrentRouteHandoff>(false);
             m_PathOwner = GetComponentLookup<PathOwner>(false);
             m_Counters = new NativeArray<int>(CounterCount, Allocator.Persistent);
-            m_Repayment = new NativeArray<float>(3, Allocator.Persistent);
+            m_Repayment = new NativeArray<float>(2, Allocator.Persistent);
             // Every provisioned bus matches while its session is disabled, because this checks
             // chunks and not enabled bits, so this system runs every frame once any bus exists.
             // Scheduling an empty job is cheaper than the sync it would take to find out.
@@ -683,8 +676,8 @@ namespace ConcurrentBusBoarding
                 $"unready passengers={m_Counters[UnreadyPassengers]} " +
                 $"of which pointing at another vehicle={m_Counters[UnreadyForOtherVehicle]}.");
             Mod.LogInfo(
-                $"Line time repaid: {m_Counters[RepaidSessions]} sessions, {(int)m_Repayment[RepaidFrames]}f total, " +
-                $"last correction {m_Repayment[LastRepayBefore]:0.#} -> {m_Repayment[LastRepayAfter]:0.#}.");
+                $"Line time given back: {m_Counters[RepaidSessions]} sessions, {(int)m_Repayment[RepaidFrames]}f " +
+                $"({m_Repayment[RepaidFrames] / 60f:0.#} s of line travel time) total, last {(int)m_Repayment[LastOverrun]}f.");
         }
 
         // Runs after the car AI in the same simulation frame, and must keep doing so every frame:
@@ -733,8 +726,8 @@ namespace ConcurrentBusBoarding
                 // Kill switch: release immediately and hand the bus back to native AI.
                 if (!m_Enabled)
                 {
-                    RepayHeldTime(active);
                     BoardingHelpers.ForceReleaseConcurrentBoarding(ref m_Lookups, ref m_Active, bus, active);
+                    GiveBackHeldTime(bus);
                     return;
                 }
                 // Unconditional deadline. Whatever the session state, a bus may never be held
@@ -746,15 +739,15 @@ namespace ConcurrentBusBoarding
                     m_Counters[ExpiredSessions]++;
                     TryAdvanceToNextWaypoint(bus, Entity.Null);
                     BeginRouteHandoff(bus, active.Route);
-                    RepayHeldTime(active);
                     BoardingHelpers.ForceReleaseConcurrentBoarding(ref m_Lookups, ref m_Active, bus, active);
+                    GiveBackHeldTime(bus);
                     return;
                 }
                 if (!BoardingHelpers.CanManageRouteContext(ref m_Lookups, bus, active.Route))
                 {
                     CrashBreadcrumbs.Write($"active-removed invalid-route bus={CrashBreadcrumbs.Id(bus)} route={CrashBreadcrumbs.Id(active.Route)}");
-                    RepayHeldTime(active);
                     BoardingHelpers.ReleaseConcurrentBoarding(ref m_Lookups, ref m_Active, bus, active);
+                    GiveBackHeldTime(bus);
                     return;
                 }
                 Entity restoredRoute = EnsureRouteAssociation(bus, active);
@@ -763,8 +756,8 @@ namespace ConcurrentBusBoarding
                 {
                     CrashBreadcrumbs.Write($"active-removed no-stop bus={CrashBreadcrumbs.Id(bus)}");
                     BeginRouteHandoff(bus, active.Route);
-                    RepayHeldTime(active);
                     BoardingHelpers.ReleaseConcurrentBoarding(ref m_Lookups, ref m_Active, bus, active);
+                    GiveBackHeldTime(bus);
                     return;
                 }
 
@@ -773,8 +766,8 @@ namespace ConcurrentBusBoarding
                 {
                     CrashBreadcrumbs.Write($"active-complete bus={CrashBreadcrumbs.Id(bus)} stop={CrashBreadcrumbs.Id(active.Stop)} next={CrashBreadcrumbs.Id(stop)}");
                     BeginRouteHandoff(bus, active.Route);
-                    RepayHeldTime(active);
                     BoardingHelpers.ReleaseConcurrentBoarding(ref m_Lookups, ref m_Active, bus, active);
+                    GiveBackHeldTime(bus);
                     return;
                 }
 
@@ -795,8 +788,8 @@ namespace ConcurrentBusBoarding
                         CrashBreadcrumbs.Write($"active-complete native bus={CrashBreadcrumbs.Id(bus)} stop={CrashBreadcrumbs.Id(stop)}");
                         m_Counters[NativeCompletions]++;
                         BeginRouteHandoff(bus, active.Route);
-                        RepayHeldTime(active);
                         BoardingHelpers.ReleaseConcurrentBoarding(ref m_Lookups, ref m_Active, bus, active);
+                        GiveBackHeldTime(bus);
                         return;
                     }
                     if (BoardingPolicy.ShouldCompleteManagedBoarding(
@@ -807,8 +800,8 @@ namespace ConcurrentBusBoarding
                         CrashBreadcrumbs.Write($"active-complete follower bus={CrashBreadcrumbs.Id(bus)} stop={CrashBreadcrumbs.Id(stop)}");
                         m_Counters[ManagedCompletions]++;
                         BeginRouteHandoff(bus, active.Route);
-                        RepayHeldTime(active);
                         BoardingHelpers.ReleaseConcurrentBoarding(ref m_Lookups, ref m_Active, bus, active);
+                        GiveBackHeldTime(bus);
                         return;
                     }
                     m_Active[bus] = active;
@@ -889,17 +882,15 @@ namespace ConcurrentBusBoarding
                 return false;
             }
 
-            private void RepayHeldTime(ConcurrentBoardingActive active)
+            private void GiveBackHeldTime(Entity bus)
             {
-                float repay = BoardingHelpers.RepayHeldTime(ref m_Lookups, m_Frame, active,
-                    out float before, out float after);
-                if (repay <= 0f)
+                uint overrun = BoardingHelpers.GiveBackHeldTime(ref m_Lookups, bus, m_Frame);
+                if (overrun == 0u)
                     return;
 
                 m_Counters[RepaidSessions]++;
-                m_Repayment[RepaidFrames] += repay;
-                m_Repayment[LastRepayBefore] = before;
-                m_Repayment[LastRepayAfter] = after;
+                m_Repayment[RepaidFrames] += overrun;
+                m_Repayment[LastOverrun] = overrun;
             }
 
             private void BeginRouteHandoff(Entity bus, Entity route)
@@ -1352,36 +1343,40 @@ namespace ConcurrentBusBoarding
         }
 
         /// <summary>
-        /// Gives back the time a session held a bus beyond a normal dwell.
+        /// Gives back the time a session held a bus past its scheduled departure. Returns the frames
+        /// given back.
         ///
-        /// Installed IL: TransportBoardingJob.BeginBoarding derives
-        /// VehicleTiming.m_AverageTravelTime from the gap between departures, and
-        /// TransportLineTickJob.RefreshLineSegments uses that value as a floor on each route
-        /// segment's duration, which sums into the line's duration and so its pathfinding cost. Held
-        /// time falls inside that gap, so without this the mod makes the lines it helps look
-        /// permanently slower and residents stop being routed to their stops.
+        /// Installed IL (game 1.7.0): PublicTransport.m_DepartureFrame is written only when boarding
+        /// begins. TransportBoardingJob.BeginBoarding at the stop the bus reaches next records the
+        /// segment's travel time as (arrival - m_DepartureFrame) / 60 seconds into that next
+        /// waypoint's VehicleTiming.m_AverageTravelTime, and TransportLineTickJob.RefreshLineSegments
+        /// uses the average as a floor on the segment's duration, which sums into the line's
+        /// pathfinding cost. So every frame a session holds a bus past its scheduled departure is
+        /// counted as travel time, and the lines the mod helps look slower than they are.
+        ///
+        /// Restamping m_DepartureFrame with the frame the bus is actually released removes exactly
+        /// that overrun, on the segment it would land on, in the game's own units, and leaves the
+        /// game's measurement of the real travel time intact. Up to 1.7.2 the overrun was instead
+        /// subtracted, in frames, from the current waypoint's average, which is kept in seconds: each
+        /// correction cleared the previous segment's history to zero while the next segment was
+        /// still inflated.
+        ///
+        /// Call after the session is released. A bus still boarding natively keeps its own schedule,
+        /// because native StopBoarding gates its dwell on, and times out from, m_DepartureFrame.
         /// </summary>
-        internal static float RepayHeldTime(ref SimulationLookups data, uint frame,
-            ConcurrentBoardingActive active, out float before, out float after)
+        internal static uint GiveBackHeldTime(ref SimulationLookups data, Entity bus, uint frame)
         {
-            before = 0f;
-            after = 0f;
-            Entity waypoint = active.Waypoint;
-            if (waypoint == Entity.Null || !data.Exists(waypoint) ||
-                !data.m_VehicleTiming.HasComponent(waypoint))
-                return 0f;
-
-            float repay = BoardingPolicy.HeldTimeToRepay(frame, active.AdmittedFrame,
-                BoardingPolicy.ManagedDepartureFrames);
-            if (repay <= 0f)
-                return 0f;
-
-            VehicleTiming timing = data.m_VehicleTiming[waypoint];
-            before = timing.m_AverageTravelTime;
-            timing.m_AverageTravelTime = math.max(0f, before - repay);
-            after = timing.m_AverageTravelTime;
-            data.m_VehicleTiming[waypoint] = timing;
-            return repay;
+            if (bus == Entity.Null || !data.Exists(bus) || !data.m_PublicTransport.HasComponent(bus))
+                return 0u;
+            VehiclePublicTransport transport = data.m_PublicTransport[bus];
+            if ((transport.m_State & PublicTransportFlags.Boarding) != 0)
+                return 0u;
+            uint overrun = BoardingPolicy.DepartureOverrun(frame, transport.m_DepartureFrame);
+            if (overrun == 0u)
+                return 0u;
+            transport.m_DepartureFrame = frame;
+            data.m_PublicTransport[bus] = transport;
+            return overrun;
         }
 
         // Deadline escape hatch. Unlike ReleaseConcurrentBoarding this also clears a native session's

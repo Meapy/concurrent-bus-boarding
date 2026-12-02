@@ -125,7 +125,7 @@ namespace ConcurrentBusBoarding
     /// dependency manager order it after the jobs writing what it reads, and before the jobs reading
     /// what it writes, without the main thread waiting for either.
     ///
-    /// The four writable lookups are writable for every system that uses this struct, including the
+    /// The three writable lookups are writable for every system that uses this struct, including the
     /// ones that only read them: a job may not hold a read-only and a writable lookup of the same
     /// type. That costs some ordering between worker jobs, never a main-thread wait.
     /// </summary>
@@ -167,7 +167,6 @@ namespace ConcurrentBusBoarding
         public ComponentLookup<VehiclePublicTransport> m_PublicTransport;
         public ComponentLookup<Target> m_Target;
         public ComponentLookup<BoardingVehicle> m_BoardingVehicle;
-        public ComponentLookup<VehicleTiming> m_VehicleTiming;
 
         internal static SimulationLookups Create(SystemBase system)
         {
@@ -208,8 +207,7 @@ namespace ConcurrentBusBoarding
                 m_LayoutElements = system.GetBufferLookup<LayoutElement>(true),
                 m_PublicTransport = system.GetComponentLookup<VehiclePublicTransport>(false),
                 m_Target = system.GetComponentLookup<Target>(false),
-                m_BoardingVehicle = system.GetComponentLookup<BoardingVehicle>(false),
-                m_VehicleTiming = system.GetComponentLookup<VehicleTiming>(false)
+                m_BoardingVehicle = system.GetComponentLookup<BoardingVehicle>(false)
             };
         }
 
@@ -251,7 +249,6 @@ namespace ConcurrentBusBoarding
             m_PublicTransport.Update(system);
             m_Target.Update(system);
             m_BoardingVehicle.Update(system);
-            m_VehicleTiming.Update(system);
         }
 
         public bool Exists(Entity entity) => m_Entities.Exists(entity);

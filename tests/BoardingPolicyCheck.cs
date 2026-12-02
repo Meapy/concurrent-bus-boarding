@@ -126,6 +126,12 @@ internal static class BoardingPolicyCheck
             "a native far-future departure frame is clamped for a managed session");
         Expect(BoardingPolicy.ClampManagedDeparture(100, 120) == 120,
             "a departure frame already within the managed dwell is left alone");
+        Expect(BoardingPolicy.DepartureOverrun(1000, 164) == 836,
+            "a bus released after its scheduled departure gives back exactly the overrun, in frames");
+        Expect(BoardingPolicy.DepartureOverrun(164, 164) == 0 && BoardingPolicy.DepartureOverrun(100, 164) == 0,
+            "a bus released on or before schedule has nothing to give back");
+        Expect(BoardingPolicy.DepartureOverrun(1000, 0) == 0,
+            "a zero departure frame is the game's no-sample value, never an overrun");
         Expect(BoardingPolicy.BoardingWindowFrames < BoardingPolicy.ManagedBoardingTimeoutFrames,
             "the boarding window must close well before the dwell deadline");
         Expect(!BoardingPolicy.ShouldCloseDoors(false, 611, 100, 512),

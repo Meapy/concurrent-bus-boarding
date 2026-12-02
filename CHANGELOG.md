@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.7.3 - Unreleased
+
+Checked against game version 1.7.0f1 (the Park Adventures free update). No API the mod uses
+changed, every game UI module the zone editor attaches to is still present, and the listing now
+declares compatibility with every 1.7.x game version.
+
+- Fix the line time a held bus gives back. The game records how long a bus took between two stops
+  when it reaches the second one, in seconds, measured from the departure time it was given at the
+  first. A concurrent session holds a bus past that departure time, and the mod is meant to give
+  the extra time back so the line is not priced as slower than it is. It instead subtracted the
+  hold, counted in simulation frames, from the stop the bus was leaving: every correction wiped
+  that stop's recorded travel time to zero, while the hold was still counted against the next
+  stop. A released bus now has its departure time set to the moment it actually leaves, so the
+  game measures the real travel time itself, on the right stop, in its own units.
+- The health log line now reads "Line time given back" and reports the total in frames and in
+  seconds of line travel time.
+- Declare compatibility with game version 1.7.* (the store listing had been set to 1.6.* by hand;
+  the repository still said 1.6.0*).
+
 ## 1.7.2 - 2026-09-24
 
 Removes most of the mod's frame-time cost in large cities. Boarding behaves the same.
